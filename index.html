@@ -37,11 +37,23 @@ uniform vec3 eye,right,up,forward;
 uniform vec2 scale;
 uniform float kind,t;
 varying vec3 world;
+varying vec3 groundNormal;
+varying float groundShadow;
+varying float seabed;
 void main(){
   float h=kind<.5
     ? land(p)
     : .11*sin(p.x*.23+p.y*.16+t*1.2)+.07*sin(p.y*.41-p.x*.14-t*.95);
   world=vec3(p.x,h,p.y);
+  seabed=land(p);
+  groundNormal=vec3(0.,1.,0.);groundShadow=1.;
+  if(kind<.5){
+    float dx=land(p+vec2(.5,0.))-land(p-vec2(.5,0.));
+    float dz=land(p+vec2(0.,.5))-land(p-vec2(0.,.5));
+    groundNormal=normalize(vec3(-dx,1.,-dz));
+    vec3 sun=normalize(vec3(-.72,.78,-.44));
+    for(int i=1;i<=5;i++){float k=float(i)*3.;float a=land(p+sun.xz*k)-h-sun.y*k;groundShadow=min(groundShadow,1.-.6*smoothstep(-.1,1.3,a));}
+  }
   vec3 q=world-eye;
   float d=dot(q,forward);
   gl_Position=vec4(dot(q,right)*scale.x,dot(q,up)*scale.y,1.0004*d-.4,d);
@@ -51,48 +63,61 @@ const fs=common+`
 uniform vec3 eye;
 uniform float kind,t;
 varying vec3 world;
+varying vec3 groundNormal;
+varying float groundShadow;
+varying float seabed;
+uniform vec3 actor;
+uniform vec3 sceneState;
 void main(){
   vec2 p=world.xz;
-  vec3 sun=normalize(vec3(-.62,.86,-.31));
+  vec3 sun=normalize(vec3(-.72,.78,-.44));
   vec3 col;
-  float h=land(p);
+  float h=seabed;
   if(kind<.5){
-    float dx=land(p+vec2(.35,0))-land(p-vec2(.35,0));
-    float dz=land(p+vec2(0,.35))-land(p-vec2(0,.35));
-    vec3 n=normalize(vec3(-dx,.76,-dz));
+    vec3 n=normalize(groundNormal);
     float f=fb(p*.21);
     float grain=noise(p*7.0)-.5;
-    vec3 sand=mix(vec3(.70,.55,.35),vec3(.95,.84,.60),smoothstep(-.2,1.3,h));
-    vec3 grass=mix(vec3(.22,.38,.16),vec3(.50,.66,.28),f);
+    vec3 sand=mix(vec3(.48,.40,.29),vec3(.95,.86,.65),smoothstep(-.1,1.6,h));
+    vec3 grass=mix(vec3(.16,.34,.12),vec3(.45,.65,.25),f);
     float green=smoothstep(1.2,2.9,h+(f-.5)*1.2);
     col=mix(sand,grass,green);
-    col+=grain*.055;
+    float micro=noise(p*13.)-.5;
+    float patch=noise(p*.75);
+    col+=grain*.065+micro*.035;
+    col*=mix(.91,1.10,patch);
     float slope=1.-n.y;
     col=mix(col,vec3(.45,.42,.34),smoothstep(.22,.50,slope)*green*.58);
 
-    float shadow=1.;
-    for(int i=1;i<=12;i++){
-      float k=float(i)*2.4;
-      float a=land(p+sun.xz*k)-h-sun.y*k;
-      shadow=min(shadow,1.-.55*smoothstep(.0,1.5,a));
-    }
-    col*=.56+.44*max(0.,dot(n,sun))*shadow;
+    float shadow=groundShadow;
+    // soft projected shadows for the tree, character and shelter
+    float growth=sceneState.x;
+    vec2 crown=p-vec2(4.,9.)-vec2(3.6,2.2)*growth;
+    float treeShade=(1.-smoothstep(.42,1.35,length(crown/vec2(2.4,1.7))))*growth;
+    vec2 body=p-actor.xz-vec2(.8,.5);
+    float bodyShade=1.-smoothstep(.35,1.15,length(body/vec2(1.,.48)));
+    vec2 hut=p-vec2(-2.,7.3);
+    float hutShade=(1.-smoothstep(.65,1.4,length(hut/vec2(1.7,1.6))))*smoothstep(2.,3.,sceneState.y);
+    shadow*=1.-.50*max(treeShade,max(bodyShade,hutShade));
+    col*=vec3(.62,.67,.73)+vec3(.48,.42,.32)*max(0.,dot(n,sun))*shadow;
+    col*=1.-.12*(1.-smoothstep(.15,.55,length(p-actor.xz)));
   }else{
     float depth=max(0.,-h);
-    vec3 shallow=vec3(.20,.70,.70),deep=vec3(.05,.29,.45);
-    col=mix(shallow,deep,smoothstep(0.,16.,depth));
+    vec3 shallow=vec3(.15,.72,.68),deep=vec3(.025,.20,.36);
+    col=mix(shallow,deep,smoothstep(0.,4.5,depth));
     float waves=sin(p.x*.23+p.y*.16+t*1.2)+.6*sin(p.y*.41-p.x*.14-t*.95);
     vec3 n=normalize(vec3(-.045*cos(p.x*.23+p.y*.16+t*1.2),1.,-.07*cos(p.y*.41-p.x*.14-t*.95)));
     vec3 v=normalize(eye-world);
     float spec=pow(max(0.,dot(reflect(-sun,n),v)),55.);
-    float rip=fb(p*.45+vec2(t*.05,-t*.03));
-    col+=waves*.012+spec*.30;
+    float rip=noise(p*.55+vec2(t*.07,-t*.04));
+    float fine=sin(p.x*1.35+p.y*.85+t*1.8)*sin(p.y*1.1-p.x*.6-t*1.4);
+    col+=waves*.018+fine*.009+spec*.42;
+    col+=vec3(.06,.12,.10)*pow(max(0.,fine),5.)*(1.-smoothstep(.2,2.5,depth));
     float foam=(1.-smoothstep(.10,1.0,abs(h+.1+.20*sin(t*1.2+p.x*.14+p.y*.10))))*smoothstep(.25,.63,rip);
     col=mix(col,vec3(.88,.97,.92),foam*.72);
     float fres=pow(1.-max(0.,dot(n,v)),4.);col=mix(col,vec3(.58,.77,.83),fres*.27);
   }
   float fog=smoothstep(180.,560.,distance(eye,world));
-  gl_FragColor=vec4(mix(col,vec3(.58,.75,.81),fog),1.);
+  gl_FragColor=vec4(mix(col,vec3(.62,.79,.87),fog),1.);
 }`;
 
 function shader(type,src){let s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s}
@@ -104,7 +129,7 @@ if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog
 gl.useProgram(prog);
 let attr=gl.getAttribLocation(prog,'p');
 let u={};
-for(let k of ['eye','right','up','forward','scale','kind','t'])u[k]=gl.getUniformLocation(prog,k);
+for(let k of ['eye','right','up','forward','scale','kind','t','actor','sceneState'])u[k]=gl.getUniformLocation(prog,k);
 
 function mesh(size,step){
   let a=[];
@@ -114,7 +139,7 @@ function mesh(size,step){
   let b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(a),gl.STATIC_DRAW);return {b,n:a.length/2}
 }
 
-let ground=mesh(116,1), water=mesh(620,5);
+let ground=mesh(104,1.3), water=mesh(624,8);
 gl.enable(gl.DEPTH_TEST);
 gl.enableVertexAttribArray(attr);
 
@@ -142,9 +167,9 @@ c.onwheel=e=>{e.preventDefault();dist=Math.max(7,Math.min(340,dist*Math.exp(e.de
 
 // Independent solid character renderer, sharing the terrain depth buffer.
 const cv=`attribute vec3 pos;attribute vec3 normal;uniform vec3 eye,right,up,forward,center,axisX,axisY,axisZ,sz;uniform vec2 scale;varying vec3 n;varying vec3 w;void main(){w=center+axisX*pos.x*sz.x+axisY*pos.y*sz.y+axisZ*pos.z*sz.z;n=normalize(axisX*normal.x/sz.x+axisY*normal.y/sz.y+axisZ*normal.z/sz.z);vec3 q=w-eye;float d=dot(q,forward);gl_Position=vec4(dot(q,right)*scale.x,dot(q,up)*scale.y,1.0004*d-.4,d);}`;
-const cf=`precision mediump float;varying vec3 n;varying vec3 w;uniform vec3 color;uniform float shadow;void main(){if(shadow>0.){gl_FragColor=vec4(.10,.17,.08,shadow);return;}float light=.52+.48*max(0.,dot(normalize(n),normalize(vec3(-.62,.86,-.31))));gl_FragColor=vec4(color*light,1.);}`;
+const cf=`precision mediump float;varying vec3 n;varying vec3 w;uniform vec3 color;uniform float shadow;void main(){if(shadow>0.){gl_FragColor=vec4(.10,.17,.08,shadow);return;}vec3 nn=normalize(n);float diffuse=max(0.,dot(nn,normalize(vec3(-.72,.78,-.44))));float hemi=.5+.5*nn.y;vec3 light=mix(vec3(.43,.48,.53),vec3(.70,.74,.78),hemi)+vec3(.42,.37,.28)*diffuse;gl_FragColor=vec4(color*light,1.);}`;
 let cpgr=gl.createProgram();gl.attachShader(cpgr,shader(gl.VERTEX_SHADER,cv));gl.attachShader(cpgr,shader(gl.FRAGMENT_SHADER,cf));gl.linkProgram(cpgr);if(!gl.getProgramParameter(cpgr,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(cpgr));let cu={};for(const k of ['eye','right','up','forward','center','axisX','axisY','axisZ','sz','scale','color','shadow'])cu[k]=gl.getUniformLocation(cpgr,k);let pa=gl.getAttribLocation(cpgr,'pos'),na=gl.getAttribLocation(cpgr,'normal');
-let verts=[];function point(a,b){return [Math.sin(a)*Math.cos(b),Math.cos(a),Math.sin(a)*Math.sin(b)]}for(let i=0;i<16;i++)for(let j=0;j<24;j++){let a=i*Math.PI/16,b=j*Math.PI/12,A=(i+1)*Math.PI/16,B=(j+1)*Math.PI/12;for(let v of [point(a,b),point(A,b),point(A,B),point(a,b),point(A,B),point(a,B)])verts.push(...v,...v)}let cb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,cb);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(verts),gl.STATIC_DRAW);
+let verts=[];function point(a,b){return [Math.sin(a)*Math.cos(b),Math.cos(a),Math.sin(a)*Math.sin(b)]}for(let i=0;i<12;i++)for(let j=0;j<18;j++){let a=i*Math.PI/12,b=j*Math.PI/9,A=(i+1)*Math.PI/12,B=(j+1)*Math.PI/9;for(let v of [point(a,b),point(A,b),point(A,B),point(a,b),point(A,B),point(a,B)])verts.push(...v,...v)}let cb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,cb);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(verts),gl.STATIC_DRAW);
 let charX=0,charZ=0,heading=0,phase=0,last=0,sim=0,headYaw=0,headPitch=0,lookStart=0,prevMode="",lookTarget=0,lookUp=0,nextLook=0;const skin=[.76,.49,.32],shirt=[.22,.39,.59],pants=[.23,.25,.27],shoe=[.13,.14,.15],hair=[.20,.12,.08];
 // Autonomous utility-based agent with spatial memory and needs.
 const brain={energy:100,curiosity:80,goal:null,mode:'observe',until:2,memory:new Map(),speed:0,thought:'Осматриваюсь'};
@@ -192,11 +217,12 @@ let hip=1.12+bob;shape(0,hip,0,.32,.24,.20,pants);shape(0,hip+.43,0,.36,.48,.22,
 if(tree.tool&&brain.mode==='harvest'){let a=Math.sin((sim-tree.workStart)*5)*.85;shape(.43,hip+.14,.38*Math.sin(a)+.21,.055,.06,.33,[.45,.29,.12],-a);shape(.43,hip+.14,.38*Math.sin(a)+.49,.18,.10,.12,[.49,.53,.56],-a);}
 shape(0,hip+1.10,.227,.045,.055,.048,skin,0,0,true);shape(0,hip+1.035,.208,.065,.012,.018,[.43,.22,.16],0,0,true);gl.disableVertexAttribArray(na);gl.disableVertexAttribArray(pa);gl.useProgram(prog);gl.enableVertexAttribArray(attr);}
 
-function frame(ms){
-  let d=Math.min(devicePixelRatio,1.5),w=Math.round(c.clientWidth*d),h=Math.round(c.clientHeight*d);
+let renderScale=1,perfFrames=0,perfStart=0;function frame(ms){
+  if(!perfStart)perfStart=ms;if(++perfFrames>=60){let fps=perfFrames*1000/Math.max(1,ms-perfStart);if(fps<38)renderScale=Math.max(.65,renderScale-.1);else if(fps>55)renderScale=Math.min(1,renderScale+.05);perfFrames=0;perfStart=ms;}
+  let d=Math.min(devicePixelRatio,1.5)*renderScale,w=Math.round(c.clientWidth*d),h=Math.round(c.clientHeight*d);
   if(c.width!==w||c.height!==h){c.width=w;c.height=h;gl.viewport(0,0,w,h)}
   let sy=Math.sin(yaw),cy=Math.cos(yaw),sp=Math.sin(pitch),cp=Math.cos(pitch);
-  gl.clearColor(.58,.75,.81,1);
+  gl.clearColor(.62,.79,.87,1);
   gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   gl.uniform3f(u.eye,charX-sy*cp*dist,sp*dist+4,charZ+cy*cp*dist);
   gl.uniform3f(u.right,cy,0,sy);
@@ -204,6 +230,8 @@ function frame(ms){
   gl.uniform3f(u.forward,sy*cp,-sp,-cy*cp);
   gl.uniform2f(u.scale,1.85*Math.min(1,h/w),1.85*Math.min(1,w/h));
   gl.uniform1f(u.t,ms*.001);
+  gl.uniform3f(u.actor,charX,0,charZ);
+  gl.uniform3f(u.sceneState,tree.regrow?clamp((sim-tree.regrow+6)/6,0,1):1,tree.built,0);
   for(let [m,k] of [[ground,0],[water,1]]){
     gl.uniform1f(u.kind,k);
     gl.bindBuffer(gl.ARRAY_BUFFER,m.b);
@@ -217,7 +245,7 @@ let resetting=false;const SAVE_KEY='island-simulation-world-v1';
 function saveWorld(){if(typeof resetting!=="undefined"&&resetting)return false;try{localStorage.setItem(SAVE_KEY,JSON.stringify({version:1,journal,brain:{...brain,memory:[...brain.memory]},tree,charX,charZ,heading,sim}));return true;}catch(e){const b=document.querySelector('#saveThoughts');if(b)b.textContent='Память браузера недоступна — скачать журнал';return false;}}
 function restoreWorld(){try{const s=JSON.parse(localStorage.getItem(SAVE_KEY)||'null');if(!s||s.version!==1||!Array.isArray(s.journal))return;Object.assign(brain,s.brain);brain.memory=new Map(s.brain.memory);Object.assign(tree,s.tree);for(const entry of s.journal)journal.push(entry);charX=s.charX;charZ=s.charZ;heading=s.heading;sim=s.sim;}catch(e){console.warn('Save restore failed',e);}}
 restoreWorld();setInterval(saveWorld,3000);addEventListener('pagehide',saveWorld);document.addEventListener('visibilitychange',()=>{if(document.hidden)saveWorld()});
-const chat=document.createElement('aside');chat.id='thoughtChat';chat.innerHTML=`<button id="chatToggle" aria-expanded="false" aria-controls="chatPanel"><span>💬 Мысли · V15</span><span id="chatCount"></span><span id="chatArrow">⌃</span></button><section id="chatPanel" hidden><div id="chatMessages" role="log" aria-live="polite"></div><button id="saveThoughts">Скачать память и мысли</button><button id="resetWorld" style="display:block;width:100%;margin-top:6px;padding:9px;border:0;border-radius:8px;background:#573332;color:#fff;cursor:pointer">Начать заново</button></section>`;document.body.append(chat);
+const chat=document.createElement('aside');chat.id='thoughtChat';chat.innerHTML=`<button id="chatToggle" aria-expanded="false" aria-controls="chatPanel"><span>💬 Мысли · V16</span><span id="chatCount"></span><span id="chatArrow">⌃</span></button><section id="chatPanel" hidden><div id="chatMessages" role="log" aria-live="polite"></div><button id="saveThoughts">Скачать память и мысли</button><button id="resetWorld" style="display:block;width:100%;margin-top:6px;padding:9px;border:0;border-radius:8px;background:#573332;color:#fff;cursor:pointer">Начать заново</button></section>`;document.body.append(chat);
 const toggle=chat.querySelector('#chatToggle'),panel=chat.querySelector('#chatPanel'),messages=chat.querySelector('#chatMessages'),count=chat.querySelector('#chatCount');let rendered=0,unread=0;
 function openChat(){panel.hidden=!panel.hidden;toggle.setAttribute('aria-expanded',String(!panel.hidden));chat.querySelector('#chatArrow').textContent=panel.hidden?'⌃':'⌄';if(!panel.hidden){unread=0;count.textContent='';messages.scrollTop=messages.scrollHeight;}}
 function resetSimulation(){Object.assign(brain,{energy:100,curiosity:80,goal:null,mode:'observe',until:2,memory:new Map(),speed:0,thought:'Осматриваюсь'});Object.assign(tree,{seen:false,examined:false,stage:0,noteRead:false,noteStart:null,knowledge:null,tool:false,wood:0,built:0,regrow:0,workStart:0});charX=charZ=heading=phase=last=sim=headYaw=headPitch=lookStart=lookTarget=lookUp=nextLook=0;prevMode='';brain.order=null;brain.dialog=[];renderCommands();journal.length=0;rendered=unread=0;messages.replaceChildren();count.textContent='';saveWorld();}chat.querySelector('#resetWorld').onclick=()=>{if(confirm('Начать заново? Вся память персонажа будет удалена.'))resetSimulation();};toggle.onclick=openChat;addEventListener('keydown',e=>{if(e.code==='KeyI'&&!e.repeat&&!['INPUT','TEXTAREA'].includes(e.target?.tagName))openChat()});
@@ -242,5 +270,5 @@ if(/стой|останов|не двигай/.test(t))o='stop';else if(/отд�
 if(!o){say('Персонаж','Не понимаю эту команду. Можешь попросить изучить дерево, подойти к дереву, собрать древесину, построить укрытие, отдохнуть, остановиться или продолжить самостоятельно.');return;}
 brain.order=o;brain.goal=null;brain.speed=0;brain.mode='observe';brain.until=sim;say('Персонаж','Понял. Выполняю.');routeOrder();saveWorld();};
 renderCommands();
-if(new URLSearchParams(location.search).get('reset')==='1'){resetSimulation();history.replaceState(null,'',location.pathname+'?v=15');}requestAnimationFrame(frame);
+if(new URLSearchParams(location.search).get('reset')==='1'){resetSimulation();history.replaceState(null,'',location.pathname+'?v=16');}requestAnimationFrame(frame);
 </script></html>
